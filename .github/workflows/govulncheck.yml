@@ -1,0 +1,40 @@
+name: govulncheck
+
+# Reports Go vulnerabilities reachable from this repo's code: weekly, so new
+# advisories surface without a code change, and on PRs that change modules.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  pull_request:
+    paths:
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install govulncheck (pinned; the Go checksum database verifies it)
+        env:
+          GOFLAGS: ''
+        # govulncheck v1.10.0 needs Go 1.26 and setup-go exports
+        # GOTOOLCHAIN=local, so let this install download that toolchain
+        # (checksum-verified like any module).
+        run: GOTOOLCHAIN=auto go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: govulncheck ./...
