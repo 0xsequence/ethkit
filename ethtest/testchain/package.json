@@ -15,7 +15,7 @@
     "wait:server": "wait-on -t 120000 tcp:127.0.0.1:8545"
   },
   "devDependencies": {
-    "hardhat": "^3.0.6",
+    "hardhat": "^3.24.0",
     "wait-on": "^9.0.1"
   },
   "pnpm": {
