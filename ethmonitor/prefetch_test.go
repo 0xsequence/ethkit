@@ -676,6 +676,9 @@ type fakeChain struct {
 	// headerHold, when set, makes HeaderByNumber wait until it is closed,
 	// simulating a slow http probe.
 	headerHold chan struct{}
+
+	// subscribePanics makes this many SubscribeNewHeads calls panic.
+	subscribePanics atomic.Int32
 }
 
 type fakeBlock struct {
@@ -746,6 +749,17 @@ func (c *fakeChain) mute() {
 
 func (c *fakeChain) unmute() {
 	c.muteHeads.Store(false)
+}
+
+// sendNilHead delivers a nil header to every subscriber, which is what a
+// "null" newHeads notification decodes to.
+func (c *fakeChain) sendNilHead() {
+	c.mu.Lock()
+	heads := append([]*fakeSubscription{}, c.heads...)
+	c.mu.Unlock()
+	for _, sub := range heads {
+		sub.send(nil)
+	}
 }
 
 // serveStaleTimestamps makes subsequent head notifications carry chain
@@ -947,6 +961,9 @@ func (p *fakeProvider) RawFilterLogs(ctx context.Context, q ethereum.FilterQuery
 }
 
 func (p *fakeProvider) SubscribeNewHeads(ctx context.Context, ch chan<- *types.Header) (ethereum.Subscription, error) {
+	if p.chain.subscribePanics.Add(-1) >= 0 {
+		panic("fake subscribe panic")
+	}
 	sub := &fakeSubscription{ch: ch, err: make(chan error), done: make(chan struct{})}
 	p.chain.mu.Lock()
 	p.chain.heads = append(p.chain.heads, sub)

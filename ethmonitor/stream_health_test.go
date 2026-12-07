@@ -420,3 +420,80 @@ func TestMonitorStreamHealthCheckStaleHeadDataTrips(t *testing.T) {
 	}
 	assert.Greater(t, stalled, 0, "a stream serving stale heads must alert")
 }
+
+// TestMonitorStreamNilHeadReconnects delivers a nil head on the newHeads
+// stream, which is what a "null" notification decodes to. The monitor must
+// drop the subscription and resubscribe rather than panic, and its head must
+// keep advancing: a nil head once crashed the new head loop and froze the
+// monitor until the process restarted.
+func TestMonitorStreamNilHeadReconnects(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping in short mode")
+	}
+
+	chain := newFakeChain(1000, 1, 5*time.Millisecond)
+	alerts := &recordingAlerter{}
+	monitor := newStreamHealthTestMonitor(t, chain, alerts, time.Hour, 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go chain.produce(ctx, 20*time.Millisecond)
+	go monitor.Run(ctx)
+	defer monitor.Stop()
+
+	waitFor(t, 5*time.Second, "streaming mode with an advancing head", func() bool {
+		return monitor.IsStreamingMode() && monitor.LatestBlockNum().Uint64() > chain.base+2
+	})
+
+	chain.sendNilHead()
+	headAtNil := monitor.LatestBlockNum().Uint64()
+
+	waitFor(t, 5*time.Second, "monitor head to keep advancing after a nil head", func() bool {
+		return monitor.LatestBlockNum().Uint64() >= headAtNil+5
+	})
+	assert.True(t, monitor.IsStreamingMode(), "one invalid head must not switch to polling")
+
+	var invalid, panics int
+	for _, a := range alerts.list() {
+		if strings.Contains(a, "invalid head") {
+			invalid++
+		}
+		if strings.Contains(a, "panic") {
+			panics++
+		}
+	}
+	assert.Greater(t, invalid, 0, "an invalid head must alert")
+	assert.Zero(t, panics, "an invalid head must not panic the new head loop")
+}
+
+// TestMonitorNewHeadLoopRestartsAfterPanic panics the new head loop and
+// checks it starts again, so the monitor head keeps advancing instead of
+// freezing until the process restarts.
+func TestMonitorNewHeadLoopRestartsAfterPanic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping in short mode")
+	}
+
+	chain := newFakeChain(1000, 1, 5*time.Millisecond)
+	chain.subscribePanics.Store(1)
+	alerts := &recordingAlerter{}
+	monitor := newStreamHealthTestMonitor(t, chain, alerts, time.Hour, 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go chain.produce(ctx, 20*time.Millisecond)
+	go monitor.Run(ctx)
+	defer monitor.Stop()
+
+	waitFor(t, 10*time.Second, "monitor head to advance after the new head loop panicked", func() bool {
+		return monitor.IsStreamingMode() && monitor.LatestBlockNum().Uint64() > chain.base+5
+	})
+
+	panics := 0
+	for _, a := range alerts.list() {
+		if strings.Contains(a, "panic in new head loop") {
+			panics++
+		}
+	}
+	assert.Equal(t, 1, panics, "the panic must alert once")
+}
