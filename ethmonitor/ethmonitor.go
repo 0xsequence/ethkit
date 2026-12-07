@@ -464,30 +464,52 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 	var latestHeadBlock atomic.Uint64
 	nextBlock := make(chan uint64)
 
+	// The streaming error count outlives a restart of the new head loop, so
+	// a stream that keeps crashing the loop also ends up in polling mode.
+	var streamingErrCount int
+	var streamingErrLastTime time.Time
+
+	// recordStreamingErr tracks the streaming error count. The count
+	// resets when the previous error is older than the reset interval,
+	// so sporadic reconnects spaced far apart never accumulate into a
+	// switch to polling.
+	recordStreamingErr := func() {
+		if !streamingErrLastTime.IsZero() && time.Since(streamingErrLastTime) > m.options.StreamingErrorResetInterval {
+			streamingErrCount = 0
+		}
+		streamingErrCount++
+		streamingErrLastTime = time.Now()
+	}
+
 	wg.Add(2)
-	go func() {
+	var newHeadLoop func()
+	newHeadLoop = func() {
+		// sub is the live newHeads subscription, dropped if the loop panics
+		var sub ethereum.Subscription
+
 		defer wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				m.log.Error(fmt.Sprintf("ethmonitor: panic in new head loop: %v - stack: %s", r, string(debug.Stack())))
 				m.alert.Alert(context.Background(), "ethmonitor: panic in new head loop: %v", r)
+				if sub != nil {
+					sub.Unsubscribe()
+				}
+
+				// The next block loop waits on nextBlock, so a loop that
+				// stays down freezes the monitor head until the process
+				// restarts. Start it again instead, after a short pause so a
+				// panic on every head can't spin.
+				recordStreamingErr()
+				select {
+				case <-ctx.Done():
+					close(nextBlock)
+				case <-time.After(2 * time.Second):
+					wg.Add(1)
+					go newHeadLoop()
+				}
 			}
 		}()
-
-		var streamingErrCount int
-		var streamingErrLastTime time.Time
-
-		// recordStreamingErr tracks the streaming error count. The count
-		// resets when the previous error is older than the reset interval,
-		// so sporadic reconnects spaced far apart never accumulate into a
-		// switch to polling.
-		recordStreamingErr := func() {
-			if !streamingErrLastTime.IsZero() && time.Since(streamingErrLastTime) > m.options.StreamingErrorResetInterval {
-				streamingErrCount = 0
-			}
-			streamingErrCount++
-			streamingErrLastTime = time.Now()
-		}
 
 	reconnect:
 		// reset the latest head block
@@ -508,7 +530,8 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 			m.isStreamingMode.Store(true)
 
 			newHeads := make(chan *types.Header)
-			sub, err := m.provider.SubscribeNewHeads(ctx, newHeads)
+			var err error
+			sub, err = m.provider.SubscribeNewHeads(ctx, newHeads)
 			if err != nil {
 				m.log.Warn(fmt.Sprintf("ethmonitor (chain %s): websocket connect failed: %v", m.chainID.String(), err))
 				m.alert.Alert(context.Background(), "ethmonitor (chain %s): websocket connect failed: %v", m.chainID.String(), err)
@@ -551,7 +574,13 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 				streamHealthCheckC = streamHealthCheck.C
 			}
 
-			processHead := func(newHead *types.Header) {
+			// processHead reports false for a head without a block number:
+			// a "null" newHeads notification decodes to a nil header with no
+			// error, and the stream is not trusted after sending one.
+			processHead := func(newHead *types.Header) bool {
+				if newHead == nil || newHead.Number == nil {
+					return false
+				}
 				latestHeadBlock.Store(newHead.Number.Uint64())
 				m.latestHead.Store(newHead.Number.Uint64())
 				lastHeadTime.Store(int64(newHead.Time))
@@ -563,16 +592,20 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 				default:
 					// non-blocking
 				}
+				return true
 			}
 
-			// drainNewHeads processes every head waiting on the channel.
-			drainNewHeads := func() {
+			// drainNewHeads processes every head waiting on the channel,
+			// reporting false if one of them is invalid.
+			drainNewHeads := func() bool {
 				for {
 					select {
 					case newHead := <-newHeads:
-						processHead(newHead)
+						if !processHead(newHead) {
+							return false
+						}
 					default:
-						return
+						return true
 					}
 				}
 			}
@@ -601,7 +634,17 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 					goto reconnect
 
 				case newHead := <-newHeads:
-					processHead(newHead)
+					if !processHead(newHead) {
+						m.log.Warn(fmt.Sprintf("ethmonitor (chain %s): newHeads stream sent an invalid head, reconnecting", m.chainID.String()))
+						m.alert.Alert(context.Background(), "ethmonitor (chain %s): newHeads stream sent an invalid head, reconnecting", m.chainID.String())
+						sub.Unsubscribe()
+						if streamHealthCheck != nil {
+							streamHealthCheck.Stop()
+						}
+
+						recordStreamingErr()
+						goto reconnect
+					}
 
 				case <-streamHealthCheckC:
 					last := lastHeadTime.Load()
@@ -619,7 +662,15 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 					// parked on newHeads, invisible to the comparison below:
 					// process them first so a healthy stream is not dropped
 					// over a head it already received but has not read yet
-					drainNewHeads()
+					if !drainNewHeads() {
+						m.log.Warn(fmt.Sprintf("ethmonitor (chain %s): newHeads stream sent an invalid head, reconnecting", m.chainID.String()))
+						m.alert.Alert(context.Background(), "ethmonitor (chain %s): newHeads stream sent an invalid head, reconnecting", m.chainID.String())
+						sub.Unsubscribe()
+						streamHealthCheck.Stop()
+
+						recordStreamingErr()
+						goto reconnect
+					}
 					last = lastHeadTime.Load()
 					if last == 0 || time.Since(time.Unix(last, 0)) <= m.options.StreamHealthCheckStaleness {
 						continue
@@ -697,7 +748,8 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 				}
 			}
 		}
-	}()
+	}
+	go newHeadLoop()
 
 	// The main loop which notifies the monitor to continue to the next block
 	go func() {
