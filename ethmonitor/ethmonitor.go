@@ -490,8 +490,8 @@ func (m *Monitor) listenNewHead(ctx context.Context, wg *sync.WaitGroup) <-chan 
 		defer wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				m.log.Error(fmt.Sprintf("ethmonitor: panic in new head loop: %v - stack: %s", r, string(debug.Stack())))
-				m.alert.Alert(context.Background(), "ethmonitor: panic in new head loop: %v", r)
+				m.log.Error(fmt.Sprintf("ethmonitor (chain %s): panic in new head loop: %v - stack: %s", m.chainID.String(), r, string(debug.Stack())))
+				m.alert.Alert(context.Background(), "ethmonitor (chain %s): panic in new head loop: %v", m.chainID.String(), r)
 				if sub != nil {
 					sub.Unsubscribe()
 				}
