@@ -1,0 +1,46 @@
+name: Dependency review
+
+# PR gate: fails when the PR adds a dependency with a known vulnerability of
+# high severity or above, or one whose licence is outside the allowlist below.
+# Changes to this file need a code owner's review (see CODEOWNERS).
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # comment-summary-in-pr
+    steps:
+      # Reads the PR's dependency diff through the API; no checkout needed.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          allow-licenses: >-
+            MIT,
+            Apache-2.0,
+            BSD-2-Clause,
+            BSD-3-Clause,
+            ISC,
+            0BSD,
+            MPL-2.0,
+            Unlicense,
+            CC0-1.0,
+            BlueOak-1.0.0,
+            BSD-2-Clause-Views,
+            CC-BY-3.0,
+            CC-BY-4.0,
+            MIT-0,
+            MITNFA,
+            PostgreSQL,
+            Python-2.0,
+            Unicode-3.0,
+            Zlib,
+            LicenseRef-scancode-google-patent-license-golang
+          comment-summary-in-pr: on-failure
