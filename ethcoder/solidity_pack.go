@@ -130,13 +130,7 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("expecting *big.Int or (u)intX value for type '%s'", typ)
 		}
 
-		// the range of the type, max is exclusive
-		min, max := new(big.Int), new(big.Int).Lsh(big.NewInt(1), uint(size))
-		if match[1] == "int" {
-			max.Rsh(max, 1)
-			min.Neg(max)
-		}
-		if num.Cmp(min) < 0 || num.Cmp(max) >= 0 {
+		if !numberInRange(num, match[1] == "int", uint(size)) {
 			return nil, fmt.Errorf("value is out of range for type '%s'", typ)
 		}
 
@@ -245,3 +239,13 @@ var (
 	regexArgNumber = regexp.MustCompile(`^(u?int)([0-9]*)$`)
 	regexArgArray  = regexp.MustCompile(`^(.*)\[([0-9]*)\]$`)
 )
+
+// numberInRange reports whether num fits an int or uint of the given number of bits.
+func numberInRange(num *big.Int, signed bool, bits uint) bool {
+	min, max := new(big.Int), new(big.Int).Lsh(big.NewInt(1), bits) // max is exclusive
+	if signed {
+		max.Rsh(max, 1)
+		min.Neg(max)
+	}
+	return num.Cmp(min) >= 0 && num.Cmp(max) < 0
+}

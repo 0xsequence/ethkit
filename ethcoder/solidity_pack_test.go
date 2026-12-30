@@ -195,3 +195,21 @@ func TestTypedDataNumberOverflow(t *testing.T) {
 		assert.Error(t, err, typ)
 	}
 }
+
+func TestABIUnmarshalStringValuesNumberRange(t *testing.T) {
+	pow := func(n uint) string { return new(big.Int).Lsh(big.NewInt(1), n).String() }
+
+	for typ, value := range map[string]string{
+		"uint24": "16777215", "int24": "-8388608", "uint160": "1", "uint": "1", "int": "-1",
+	} {
+		_, err := ABIUnmarshalStringValuesAny([]string{typ}, []any{value})
+		assert.NoError(t, err, "%s %s", typ, value)
+	}
+	for typ, value := range map[string]string{
+		"uint24": "16777216", "int24": "-8388609", "uint160": pow(160), "uint256": pow(256),
+		"int256": pow(255), "uint": pow(256), "int": "-" + pow(256), "uint128": "-1",
+	} {
+		_, err := ABIUnmarshalStringValuesAny([]string{typ}, []any{value})
+		assert.Error(t, err, "%s %s", typ, value)
+	}
+}

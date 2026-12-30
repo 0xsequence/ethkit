@@ -271,6 +271,12 @@ func ABIUnmarshalStringValuesAny(argTypes []string, stringValues []any) ([]any, 
 				if !ok {
 					return nil, fmt.Errorf("ethcoder: value at position %d is invalid. expecting number. unable to set value of '%s'", i, s)
 				}
+				if size == 0 {
+					size = 256
+				}
+				if !numberInRange(num, !isUint, uint(size)) {
+					return nil, fmt.Errorf("ethcoder: value '%s' at position %d is out of range for type %s", s, i, typ)
+				}
 				values = append(values, num)
 			}
 
