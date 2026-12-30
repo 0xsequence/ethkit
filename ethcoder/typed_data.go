@@ -223,6 +223,8 @@ func isPrimitiveType(typ string) bool {
 }
 
 type typeInfo struct {
+	definition string   // the type itself, without the types it references
+	references []string // every type it references, directly or not
 	encodeType string
 	hash       []byte
 }
@@ -250,45 +252,49 @@ func (t TypedDataTypes) encodeTypeCached(cache map[string]*typeInfo, primaryType
 	}
 	cache[primaryType] = inProgressTypeInfo
 
-	subTypes := []string{}
-	s := primaryType + "("
+	seen := map[string]bool{}
+	references := []string{}
+	addReference := func(typ string) {
+		if !seen[typ] {
+			seen[typ] = true
+			references = append(references, typ)
+		}
+	}
 
+	definition := primaryType + "("
 	for i, arg := range args {
 		baseType := arg.Type
 		if strings.Index(baseType, "[") > 0 {
 			baseType = baseType[:strings.Index(baseType, "[")]
 		}
 
-		if _, ok := t[baseType]; ok {
-			set := false
-			for _, v := range subTypes {
-				if v == baseType {
-					set = true
-					break
-				}
+		if _, ok := t[baseType]; ok && !seen[baseType] {
+			subInfo, err := t.encodeTypeCached(cache, baseType)
+			if err != nil {
+				return nil, err
 			}
-			if !set {
-				subTypes = append(subTypes, baseType)
+			addReference(baseType)
+			for _, typ := range subInfo.references {
+				addReference(typ)
 			}
 		}
 
-		s += arg.Type + " " + arg.Name
+		definition += arg.Type + " " + arg.Name
 		if i < len(args)-1 {
-			s += ","
+			definition += ","
 		}
 	}
-	s += ")"
+	definition += ")"
 
-	sort.Strings(subTypes)
-	for _, subType := range subTypes {
-		subInfo, err := t.encodeTypeCached(cache, subType)
-		if err != nil {
-			return nil, err
-		}
-		s += subInfo.encodeType
+	// EIP-712: the set of referenced struct types is collected, sorted by name
+	// and appended, so each type appears once however many paths lead to it.
+	sort.Strings(references)
+	s := definition
+	for _, typ := range references {
+		s += cache[typ].definition
 	}
 
-	info := &typeInfo{encodeType: s, hash: Keccak256([]byte(s))}
+	info := &typeInfo{definition: definition, references: references, encodeType: s, hash: Keccak256([]byte(s))}
 	cache[primaryType] = info
 	return info, nil
 }
@@ -466,11 +472,7 @@ func (t *TypedData) encodeValue(cache map[string]*typeInfo, budget *budgetState,
 	}
 
 	// Handle primitive types
-	packed, err := SolidityPack([]string{typ}, []interface{}{value})
-	if err != nil {
-		return nil, err
-	}
-	return PadZeros(packed, 32)
+	return solidityArgumentPack(typ, value, true)
 }
 
 // Encode returns the digest of the typed data and the fully encoded EIP712 typed data message.

@@ -121,3 +121,27 @@ func TestSolidityPack(t *testing.T) {
 		assert.Equal(t, "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001", h)
 	}
 }
+
+func TestSolidityPackNegativeNumbers(t *testing.T) {
+	// ethers.utils.solidityPack(['int32'], [-42])
+	h, err := solidityArgumentPackHex("int32", int32(-42), false)
+	assert.NoError(t, err)
+	assert.Equal(t, "0xffffffd6", h)
+
+	// ethers.utils.solidityPack(['int256'], [-1])
+	h, err = solidityArgumentPackHex("int256", big.NewInt(-1), false)
+	assert.NoError(t, err)
+	assert.Equal(t, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", h)
+
+	// ethers.utils.solidityPack(['int8[]'], [[-1]])
+	h, err = solidityArgumentPackHex("int8[]", []int8{-1}, false)
+	assert.NoError(t, err)
+	assert.Equal(t, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", h)
+}
+
+func TestSolidityPackFixedBytesArray(t *testing.T) {
+	// ethers.utils.solidityPack(['bytes4[]'], [['0x12345678']])
+	h, err := solidityArgumentPackHex("bytes4[]", [][4]byte{{0x12, 0x34, 0x56, 0x78}}, false)
+	assert.NoError(t, err)
+	assert.Equal(t, "0x1234567800000000000000000000000000000000000000000000000000000000", h)
+}

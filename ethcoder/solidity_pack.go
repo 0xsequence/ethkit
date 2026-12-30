@@ -133,6 +133,11 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("expecting *big.Int or (u)intX value for type '%s'", typ)
 		}
 
+		if num.Sign() < 0 {
+			// two's complement
+			num = new(big.Int).Add(num, new(big.Int).Lsh(big.NewInt(1), uint(size)))
+		}
+
 		b := math.PaddedBigBytes(num, int(size/8))
 		return b, nil
 	}
@@ -147,11 +152,6 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("invalid number type '%s'", typ)
 		}
 
-		if isArray {
-			// if (isArray) { return arrayify((value + Zeros).substring(0, 66)); }
-			return nil, fmt.Errorf("unsupported, file ticket.")
-		}
-
 		rv := reflect.ValueOf(val)
 		if rv.Type().Kind() != reflect.Array && rv.Type().Kind() != reflect.Slice {
 			return nil, fmt.Errorf("not an array")
@@ -163,7 +163,12 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("not a [%d]byte", size)
 		}
 
-		v := make([]byte, size, size)
+		length := size
+		if isArray {
+			length = 32 // padded on the right
+		}
+
+		v := make([]byte, length)
 		var ok bool
 		for i := 0; i < int(size); i++ {
 			v[i], ok = rv.Index(i).Interface().(byte)

@@ -1147,3 +1147,74 @@ func TestTypedDataDirectCycleDetection(t *testing.T) {
 		assert.Contains(t, err.Error(), "cycle detected")
 	})
 }
+
+func TestTypedDataEncodeTypeReferences(t *testing.T) {
+	testCases := []struct {
+		name     string
+		types    ethcoder.TypedDataTypes
+		expected string
+	}{
+		{
+			name: "type referenced directly and through another type",
+			types: ethcoder.TypedDataTypes{
+				"A": {{Name: "b", Type: "B"}, {Name: "c", Type: "C"}},
+				"B": {{Name: "c", Type: "C"}},
+				"C": {{Name: "x", Type: "uint256"}},
+			},
+			expected: "A(B b,C c)B(C c)C(uint256 x)",
+		},
+		{
+			name: "nested types are sorted together with direct ones",
+			types: ethcoder.TypedDataTypes{
+				"A": {{Name: "z", Type: "Z[]"}},
+				"Z": {{Name: "b", Type: "B"}},
+				"B": {{Name: "x", Type: "uint256"}},
+			},
+			expected: "A(Z[] z)B(uint256 x)Z(B b)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			encodeType, err := tc.types.EncodeType("A")
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, encodeType)
+		})
+	}
+}
+
+func TestTypedDataEncodeValues(t *testing.T) {
+	testCases := []struct {
+		typ      string
+		value    string
+		expected string
+	}{
+		{"bytes4", `"0x12345678"`, "0x1234567800000000000000000000000000000000000000000000000000000000"},
+		{"int32", `"-42"`, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd6"},
+		{"int256", `"-1"`, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"},
+		{"uint48", `"281474976710655"`, "0x0000000000000000000000000000000000000000000000000000ffffffffffff"},
+		{"uint160", `"1"`, "0x0000000000000000000000000000000000000000000000000000000000000001"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.typ, func(t *testing.T) {
+			typedData, err := ethcoder.TypedDataFromJSON(fmt.Sprintf(`{
+				"types": {
+					"EIP712Domain": [{"name": "name", "type": "string"}],
+					"Message": [{"name": "value", "type": "%s"}]
+				},
+				"primaryType": "Message",
+				"domain": {"name": "test"},
+				"message": {"value": %s}
+			}`, tc.typ, tc.value))
+			require.NoError(t, err)
+
+			hash, err := typedData.HashStruct("Message", typedData.Message)
+			require.NoError(t, err)
+
+			typeHash := ethcoder.Keccak256([]byte("Message(" + tc.typ + " value)"))
+			expected := ethcoder.Keccak256(append(typeHash, ethcoder.MustHexDecode(tc.expected)...))
+			require.Equal(t, ethcoder.HexEncode(expected), ethcoder.HexEncode(hash))
+		})
+	}
+}
