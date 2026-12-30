@@ -137,6 +137,9 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			// two's complement
 			num = new(big.Int).Add(num, new(big.Int).Lsh(big.NewInt(1), uint(size)))
 		}
+		if num.Sign() < 0 || num.BitLen() > int(size) {
+			return nil, fmt.Errorf("value for type '%s' does not fit in %d bits", typ, size)
+		}
 
 		b := math.PaddedBigBytes(num, int(size/8))
 		return b, nil

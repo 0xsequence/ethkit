@@ -145,3 +145,38 @@ func TestSolidityPackFixedBytesArray(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "0x1234567800000000000000000000000000000000000000000000000000000000", h)
 }
+
+func TestSolidityPackNumberOverflow(t *testing.T) {
+	limit := new(big.Int).Lsh(big.NewInt(1), 256)
+	below := new(big.Int).Neg(new(big.Int).Add(limit, big.NewInt(1)))
+
+	for _, typ := range []string{"uint256", "uint256[]"} {
+		for _, num := range []*big.Int{limit, below} {
+			var value interface{} = num
+			if typ == "uint256[]" {
+				value = []*big.Int{num}
+			}
+			_, err := SolidityPack([]string{typ}, []interface{}{value})
+			assert.Error(t, err, "%s %s", typ, num)
+		}
+	}
+
+	_, err := SolidityPack([]string{"uint8"}, []interface{}{big.NewInt(256)})
+	assert.Error(t, err)
+}
+
+func TestTypedDataNumberOverflow(t *testing.T) {
+	typedData, err := TypedDataFromJSON(`{
+		"types": {
+			"EIP712Domain": [{"name": "name", "type": "string"}],
+			"Data": [{"name": "value", "type": "uint256"}]
+		},
+		"primaryType": "Data",
+		"domain": {"name": "Test"},
+		"message": {"value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"}
+	}`)
+	if err == nil {
+		_, err = typedData.EncodeDigest()
+	}
+	assert.Error(t, err)
+}
