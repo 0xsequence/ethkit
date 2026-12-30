@@ -105,9 +105,6 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 		if (size%8 != 0) || size == 0 || size > 256 {
 			return nil, fmt.Errorf("invalid number type '%s'", typ)
 		}
-		if isArray {
-			size = 256
-		}
 
 		num := big.NewInt(0)
 		switch v := val.(type) {
@@ -133,12 +130,22 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("expecting *big.Int or (u)intX value for type '%s'", typ)
 		}
 
+		// the range of the type, max is exclusive
+		min, max := new(big.Int), new(big.Int).Lsh(big.NewInt(1), uint(size))
+		if match[1] == "int" {
+			max.Rsh(max, 1)
+			min.Neg(max)
+		}
+		if num.Cmp(min) < 0 || num.Cmp(max) >= 0 {
+			return nil, fmt.Errorf("value is out of range for type '%s'", typ)
+		}
+
+		if isArray {
+			size = 256
+		}
 		if num.Sign() < 0 {
 			// two's complement
 			num = new(big.Int).Add(num, new(big.Int).Lsh(big.NewInt(1), uint(size)))
-		}
-		if num.Sign() < 0 || num.BitLen() > int(size) {
-			return nil, fmt.Errorf("value for type '%s' does not fit in %d bits", typ, size)
 		}
 
 		b := math.PaddedBigBytes(num, int(size/8))

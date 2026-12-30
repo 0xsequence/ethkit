@@ -1,6 +1,7 @@
 package ethcoder
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -146,37 +147,51 @@ func TestSolidityPackFixedBytesArray(t *testing.T) {
 	assert.Equal(t, "0x1234567800000000000000000000000000000000000000000000000000000000", h)
 }
 
-func TestSolidityPackNumberOverflow(t *testing.T) {
-	limit := new(big.Int).Lsh(big.NewInt(1), 256)
-	below := new(big.Int).Neg(new(big.Int).Add(limit, big.NewInt(1)))
+func TestSolidityPackNumberRange(t *testing.T) {
+	pow := func(n uint) *big.Int { return new(big.Int).Lsh(big.NewInt(1), n) }
+	sub1 := func(n *big.Int) *big.Int { return new(big.Int).Sub(n, big.NewInt(1)) }
+	neg := func(n *big.Int) *big.Int { return new(big.Int).Neg(n) }
 
-	for _, typ := range []string{"uint256", "uint256[]"} {
-		for _, num := range []*big.Int{limit, below} {
-			var value interface{} = num
-			if typ == "uint256[]" {
-				value = []*big.Int{num}
+	testCases := []struct {
+		typ      string
+		min, max *big.Int
+	}{
+		{"uint8", big.NewInt(0), big.NewInt(255)},
+		{"int8", big.NewInt(-128), big.NewInt(127)},
+		{"uint256", big.NewInt(0), sub1(pow(256))},
+		{"int256", neg(pow(255)), sub1(pow(255))},
+	}
+	for _, tc := range testCases {
+		for _, isArray := range []bool{false, true} {
+			for _, num := range []*big.Int{tc.min, tc.max} {
+				_, err := solidityArgumentPack(tc.typ, num, isArray)
+				assert.NoError(t, err, "%s %s", tc.typ, num)
 			}
-			_, err := SolidityPack([]string{typ}, []interface{}{value})
-			assert.Error(t, err, "%s %s", typ, num)
+			for _, num := range []*big.Int{sub1(tc.min), new(big.Int).Add(tc.max, big.NewInt(1)), neg(pow(256)), pow(256)} {
+				_, err := solidityArgumentPack(tc.typ, num, isArray)
+				assert.Error(t, err, "%s %s", tc.typ, num)
+			}
 		}
 	}
-
-	_, err := SolidityPack([]string{"uint8"}, []interface{}{big.NewInt(256)})
-	assert.Error(t, err)
 }
 
 func TestTypedDataNumberOverflow(t *testing.T) {
-	typedData, err := TypedDataFromJSON(`{
-		"types": {
-			"EIP712Domain": [{"name": "name", "type": "string"}],
-			"Data": [{"name": "value", "type": "uint256"}]
-		},
-		"primaryType": "Data",
-		"domain": {"name": "Test"},
-		"message": {"value": "115792089237316195423570985008687907853269984665640564039457584007913129639936"}
-	}`)
-	if err == nil {
-		_, err = typedData.EncodeDigest()
+	for typ, value := range map[string]string{
+		"uint256": new(big.Int).Lsh(big.NewInt(1), 256).String(),
+		"int256":  new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 256)).String(),
+	} {
+		typedData, err := TypedDataFromJSON(fmt.Sprintf(`{
+			"types": {
+				"EIP712Domain": [{"name": "name", "type": "string"}],
+				"Data": [{"name": "value", "type": "%s"}]
+			},
+			"primaryType": "Data",
+			"domain": {"name": "Test"},
+			"message": {"value": "%s"}
+		}`, typ, value))
+		if err == nil {
+			_, err = typedData.EncodeDigest()
+		}
+		assert.Error(t, err, typ)
 	}
-	assert.Error(t, err)
 }
