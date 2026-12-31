@@ -95,7 +95,9 @@ func TestBlockByNumber(t *testing.T) {
 		require.Equal(t, uint64(1_000_000), block.NumberU64())
 	}
 	{
-		block, err := p.BlockByNumber(context.Background(), big.NewInt(100_000_000))
+		// far-future block that will never exist (same value as TestRaw)
+		n, _ := big.NewInt(0).SetString("ffffffffffff", 16)
+		block, err := p.BlockByNumber(context.Background(), n)
 		require.Error(t, err)
 		require.True(t, errors.Is(err, ethereum.NotFound))
 		require.True(t, errors.Is(err, ethrpc.ErrNotFound))
