@@ -105,9 +105,6 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 		if (size%8 != 0) || size == 0 || size > 256 {
 			return nil, fmt.Errorf("invalid number type '%s'", typ)
 		}
-		if isArray {
-			size = 256
-		}
 
 		num := big.NewInt(0)
 		switch v := val.(type) {
@@ -133,6 +130,18 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("expecting *big.Int or (u)intX value for type '%s'", typ)
 		}
 
+		if !numberInRange(num, match[1] == "int", uint(size)) {
+			return nil, fmt.Errorf("value is out of range for type '%s'", typ)
+		}
+
+		if isArray {
+			size = 256
+		}
+		if num.Sign() < 0 {
+			// two's complement
+			num = new(big.Int).Add(num, new(big.Int).Lsh(big.NewInt(1), uint(size)))
+		}
+
 		b := math.PaddedBigBytes(num, int(size/8))
 		return b, nil
 	}
@@ -147,11 +156,6 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("invalid number type '%s'", typ)
 		}
 
-		if isArray {
-			// if (isArray) { return arrayify((value + Zeros).substring(0, 66)); }
-			return nil, fmt.Errorf("unsupported, file ticket.")
-		}
-
 		rv := reflect.ValueOf(val)
 		if rv.Type().Kind() != reflect.Array && rv.Type().Kind() != reflect.Slice {
 			return nil, fmt.Errorf("not an array")
@@ -163,7 +167,12 @@ func solidityArgumentPack(typ string, val interface{}, isArray bool) ([]byte, er
 			return nil, fmt.Errorf("not a [%d]byte", size)
 		}
 
-		v := make([]byte, size, size)
+		length := size
+		if isArray {
+			length = 32 // padded on the right
+		}
+
+		v := make([]byte, length)
 		var ok bool
 		for i := 0; i < int(size); i++ {
 			v[i], ok = rv.Index(i).Interface().(byte)
@@ -230,3 +239,13 @@ var (
 	regexArgNumber = regexp.MustCompile(`^(u?int)([0-9]*)$`)
 	regexArgArray  = regexp.MustCompile(`^(.*)\[([0-9]*)\]$`)
 )
+
+// numberInRange reports whether num fits an int or uint of the given number of bits.
+func numberInRange(num *big.Int, signed bool, bits uint) bool {
+	min, max := new(big.Int), new(big.Int).Lsh(big.NewInt(1), bits) // max is exclusive
+	if signed {
+		max.Rsh(max, 1)
+		min.Neg(max)
+	}
+	return num.Cmp(min) >= 0 && num.Cmp(max) < 0
+}

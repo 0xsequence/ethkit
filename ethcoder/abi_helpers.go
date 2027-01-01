@@ -264,15 +264,20 @@ func ABIUnmarshalStringValuesAny(argTypes []string, stringValues []any) ([]any, 
 					}
 					values = append(values, val) // val is already int64
 				}
-			case 0, 128, 256:
+			default:
+				// every other size, from uint24 to uint256, is a *big.Int
 				num := big.NewInt(0)
 				num, ok = num.SetString(s, base)
 				if !ok {
 					return nil, fmt.Errorf("ethcoder: value at position %d is invalid. expecting number. unable to set value of '%s'", i, s)
 				}
+				if size == 0 {
+					size = 256
+				}
+				if !numberInRange(num, !isUint, uint(size)) {
+					return nil, fmt.Errorf("ethcoder: value '%s' at position %d is out of range for type %s", s, i, typ)
+				}
 				values = append(values, num)
-			default:
-				return nil, fmt.Errorf("ethcoder: value at position %d is invalid, number type '%s' is invalid", i, typ)
 			}
 
 			continue
